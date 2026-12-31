@@ -14,19 +14,29 @@ import tempfile
 
 
 def layout_warnings(fig):
-    """Screen decorations, not hidden ticks or intentionally clipped data artists."""
-    fig.canvas.draw()
-    renderer = fig.canvas.get_renderer()
-    canvas = fig.bbox.padded(1)
-    items = [(f"axes[{i}]", ax.get_tightbbox(renderer))
-             for i, ax in enumerate(fig.axes) if ax.get_visible()]
-    items += [(f"figure_text[{i}]", artist.get_window_extent(renderer))
-              for i, artist in enumerate(fig.texts + fig.legends)
-              if artist.get_visible()]
-    return [f"{name}: decoration extends beyond canvas; inspect clipping"
-            for name, box in items if box is not None and
-            (box.x0 < canvas.x0 or box.y0 < canvas.y0 or
-             box.x1 > canvas.x1 or box.y1 > canvas.y1)]
+    """Screen decorations on Agg, independent of the caller's display backend."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    # PDF/SVG and other non-Agg canvases do not expose get_renderer(). Use
+    # the same raster geometry as the collision audit without changing the
+    # caller's selected canvas, even when rendering fails.
+    original_canvas = fig.canvas
+    try:
+        canvas = FigureCanvasAgg(fig)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        frame = fig.bbox.padded(1)
+        items = [(f"axes[{i}]", ax.get_tightbbox(renderer))
+                 for i, ax in enumerate(fig.axes) if ax.get_visible()]
+        items += [(f"figure_text[{i}]", artist.get_window_extent(renderer))
+                  for i, artist in enumerate(fig.texts + fig.legends)
+                  if artist.get_visible()]
+        return [f"{name}: decoration extends beyond canvas; inspect clipping"
+                for name, box in items if box is not None and
+                (box.x0 < frame.x0 or box.y0 < frame.y0 or
+                 box.x1 > frame.x1 or box.y1 > frame.y1)]
+    finally:
+        fig.set_canvas(original_canvas)
 
 
 def export_pair(fig, stem, *, width_mm, height_mm, dpi=600,
