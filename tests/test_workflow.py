@@ -182,6 +182,44 @@ class ExportTests(unittest.TestCase):
         self.fig.text(1.05, .5, 'Off canvas', in_layout=False)
         self.assertTrue(any('figure_text' in s for s in exports.layout_warnings(self.fig)))
 
+    def test_vector_canvas_warning_and_export(self):
+        from matplotlib.figure import Figure
+        from matplotlib.backends.backend_pdf import FigureCanvasPdf
+        from matplotlib.backends.backend_svg import FigureCanvasSVG
+        for canvas_class in (FigureCanvasPdf, FigureCanvasSVG):
+            with self.subTest(canvas=canvas_class.__name__):
+                fig = Figure(figsize=(89/25.4, 65/25.4), layout='constrained')
+                canvas = canvas_class(fig)
+                ax = fig.subplots()
+                ax.plot([0, 1, 2], [0, 1, .5])
+                ax.set(xlabel='Distance (nm)', ylabel='Response')
+                note = fig.text(1.05, .5, 'Off canvas', in_layout=False)
+                self.assertTrue(any('figure_text' in w for w in exports.layout_warnings(fig)))
+                self.assertIs(fig.canvas, canvas)
+                note.remove()
+                stem = self.stem.with_name(canvas_class.__name__)
+                manifest = exports.export_pair(fig, stem, width_mm=89, height_mm=65)
+                self.assertIs(fig.canvas, canvas)
+                self.assertEqual(manifest['size_mm'], [89, 65])
+                self.assertNotEqual(manifest['collision_audit']['status'], 'skipped')
+                page = PdfReader(str(stem)+'.pdf').pages[0]
+                self.assertAlmostEqual(float(page.mediabox.width)*25.4/72, 89, places=5)
+                self.assertAlmostEqual(float(page.mediabox.height)*25.4/72, 65, places=5)
+                with Image.open(str(stem)+'.png') as image:
+                    self.assertAlmostEqual(image.width*25.4/image.info['dpi'][0], 89, delta=.05)
+                    self.assertAlmostEqual(image.height*25.4/image.info['dpi'][1], 65, delta=.05)
+
+    def test_warning_render_failure_restores_original_canvas(self):
+        from matplotlib.figure import Figure
+        from matplotlib.backends.backend_pdf import FigureCanvasPdf
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        fig = Figure(figsize=(89/25.4, 65/25.4))
+        canvas = FigureCanvasPdf(fig)
+        with patch.object(FigureCanvasAgg, 'draw', side_effect=RuntimeError('Synthetic render failure')):
+            with self.assertRaises(RuntimeError):
+                exports.layout_warnings(fig)
+        self.assertIs(fig.canvas, canvas)
+
     def test_data_and_missing_gap_preserved(self):
         y = np.array([1., .5, np.nan, .2])
         line, = self.ax.plot(np.arange(4), y)
